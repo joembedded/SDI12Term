@@ -45,7 +45,7 @@
 
 //---------------------------------------------------------------------------
 // Globals
-#define VERSION "1.07 / 11.11.2024"
+#define VERSION "1.08 / 17.12.2024"
 int comnr=1;
 /* Serial Port */
 SERIAL_PORT_INFO mspi;
@@ -240,7 +240,7 @@ static void run_logger(int per) {
 	}
 	fclose(logfile);
 
-
+	ULONGLONG ct0,ct1;
 	for (;;) {
 		t = time(NULL);
 		deltat = (int)(t - t0);
@@ -260,6 +260,7 @@ static void run_logger(int per) {
 		printf("Measure[%d]: ",cnt);
 		sprintf(logline, "%d",cnt);
 		char *pcs = lcmd;
+		ct0 = GetTickCount64();
 		for (;;) {
 			char *pcd = (char*)cmd_buf;
 			if (*pcs > ' ') {
@@ -295,6 +296,9 @@ static void run_logger(int per) {
 				pcs++;
 			}else break;	// Cmd komplett
 		}
+		ct1 = GetTickCount64();
+		int cts_ms = (int)(ct1 - ct0);
+		//printf("\n   ===> Logline: '%s' (%d msec)\n", logline, cts_ms);
 		printf("\n   ===> Logline: '%s'\n", logline);
 		logfile = fopen(LOGFILENAME, "a");
 		if (!logfile) {
