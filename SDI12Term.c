@@ -1,15 +1,15 @@
 /***********************************************************************************
 * File    : SDI12Term.c
 *
-* SDI12Term - Simple SDI12 Console for Windows (Win95-Win10)
+* SDI12Term - SDI-12 console for Windows
 *
 * (C)JoEmbedded.de - Version (see below)
 *
-* Should work with all standard C compilers. Tested with
+* Historical build environments:
 * - Microsoft Visual Studio Community 2019 Version 16.4.2
 * - Embarcadero(R) C++Builder 10.3 (Community Edition)
 *
-* Verions:
+* Versions:
 * 1.01 - Detect CRC16 in Replies
 * 1.02 - Bug in Scan
 * 1.03 - CRC fix
@@ -17,9 +17,10 @@
 * 1.05 - Cosmetics
 * 1.07 - Added simple logging feature
 *
-* todo: 
-* - Add "Retries" for sensors with slow wakup ( item with low priority, until 
-*                 now no sensor with slow wakeup found)
+* 1.09 - Repair reply capture, logger bounds and COM port selection.
+*
+* TODO:
+* - Add retries for sensors with slow wake-up.
 ***********************************************************************************/
 
 #define _CRT_SECURE_NO_WARNINGS // For VisualStudio
@@ -32,20 +33,17 @@
 #include <windows.h>
 #include <time.h>
 #include <ctype.h>
-
-#pragma hdrstop
-
-#undef errno
-#define errno err_no
-#undef NO_ERROR
-#undef ERROR_BUSY
+#include <string.h>
+#include <limits.h>
+#include <errno.h>
+#include <io.h>
 
 #include "com_serial.h"
 
 
 //---------------------------------------------------------------------------
 // Globals
-#define VERSION "1.08 / 17.12.2024"
+#define VERSION "1.09 / 2026-11-30"
 int comnr=1;
 /* Serial Port */
 SERIAL_PORT_INFO mspi;
@@ -56,19 +54,21 @@ SERIAL_PORT_INFO mspi;
 
 #define MAX_CMDLEN	80
 unsigned char cmd_buf[MAX_CMDLEN + 1]; // for 0
-volatile int cmd_idx = -1;	// If >=0: In Command
-volatile int cmd_prompt_cnt;
+int cmd_idx = -1;
+int cmd_prompt_cnt;
 
-volatile int reply_cnt = 0;
-volatile int reply_char = 0;
-
-#define REPLY_LEN	80
-unsigned char reply_buf[REPLY_LEN + 1]; // for 0
-volatile int reply_idx = -1;	// If >=0: Reply found
+#define REPLY_LEN 80
+// The serial thread collects one CR/LF-terminated response after the echoed '!'.
+static unsigned char rx_line[REPLY_LEN + 2];
+static int rx_len = -1;
+static unsigned int rx_count;
+static bool rx_complete;
+static bool lf_on_break = true;
+static LONG verbose = TRUE;
 
 #define LOGFILENAME "logfile.dat"
-char lcmd[256];	// Loggercommand
-char tmp[256];	// Temporary buffer
+static char lcmd[256];
+static char tmp[256];
 
 /* Console Wrapper EMBARCADERO / VS */
 static int loc_kbhit(void) {
@@ -86,20 +86,36 @@ static int loc_getch(void) {
 #endif
 }
 
-// read max. 256 Bytes STring from console
-static void loc_gets(char* cmd) {
-
-#ifdef __BORLANDC__
-	gets(cmd);
-#else // VS
-	gets_s(cmd, 256);	// Max 256 Chars
-#endif
+// Both callers supply a 256-byte buffer. Consume an overlong line in full.
+static bool read_line(char *line) {
+	if (!fgets(line, 256, stdin)) return false;
+	size_t length = strcspn(line, "\r\n");
+	if (line[length] == 0) {
+		int c = getchar();
+		if (c != '\n' && c != EOF) {
+			while ((c = getchar()) != '\n' && c != EOF) {}
+			puts("Input too long (maximum 255 characters).");
+			line[0] = 0;
+			return false;
+		}
+	}
+	line[length] = 0;
+	return true;
 }
 
+static bool parse_number(const char *text, int min, int max, int *result) {
+	char *end;
+	if (!isdigit((unsigned char)*text)) return false;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (errno || *end || value < min || value > max) return false;
+	*result = (int)value;
+	return true;
+}
 
 //---------------------------------------------------------------------------
 // Calculate SDI12 CRC16 (using Standard Polynom A001)
-static unsigned int calc_sdi12_crc16(unsigned char* pc, int len) {
+static unsigned int calc_sdi12_crc16(const unsigned char* pc, int len) {
 	unsigned int crc = 0;
 	while (len--) {
 		crc ^= *pc++;
@@ -115,84 +131,81 @@ static unsigned int calc_sdi12_crc16(unsigned char* pc, int len) {
 	return crc;
 }
 
-// Extern: Read incomming characters from COM
-volatile static bool lf_on_break = true;
-volatile static bool x_verb = true;
-void ext_xl_SerialReaderCallback(unsigned char* pc, unsigned int anz) {
-	unsigned int i;
-	unsigned int rcrc,scrc;
-	unsigned char c;
+static void check_crc(const unsigned char *line, int length) {
+	if (length < 4 || (length != 4 && line[1] != '+' && line[1] != '-')) return;
+	const unsigned char *crc = line + length - 3;
+	if (crc[0] < 64 || crc[0] > 79 || crc[1] < 64 || crc[1] > 127 ||
+		crc[2] < 64 || crc[2] > 127) return;
+	unsigned int received = ((crc[0] - 64) << 12) | ((crc[1] - 64) << 6) | (crc[2] - 64);
+	printf(received == calc_sdi12_crc16(line, length - 3) ? " => [CRC OK] " : " => [CRC ERROR]\a ");
+}
 
-	if (cmd_prompt_cnt > 0 ) if(x_verb) printf("("); // Detect incomming chars while entering command
-	for (i = 0; i < anz; i++) {
-		c = *pc++;
-		if (x_verb) {
-			// Show what is comming in.
-			if (c >= ' ' && c <= 126) printf("%c", c);
-			else if (!c) {
-				if (lf_on_break) printf("\n<BREAK>");
-				else printf("<BREAK>");
-				lf_on_break = true;
-			}
-			else if (c == 13) printf("<CR>");
-			else if (c == 10) printf("<LF>");
-			else printf("<%d>\a", c); // Something Strange?
+void ext_xl_SerialReaderCallback(unsigned char *bytes, unsigned int count) {
+	SerialEnterCritical(&mspi);
+	bool show = InterlockedCompareExchange(&verbose, 0, 0) != 0;
+	for (unsigned int i = 0; i < count; i++) {
+		unsigned char c = bytes[i];
+		if (show) {
+			if (c >= ' ' && c <= 126) putchar(c);
+			else if (!c) printf(lf_on_break ? "\n<BREAK>" : "<BREAK>");
+			else if (c == '\r') printf("<CR>");
+			else if (c == '\n') printf("<LF>");
+			else printf("<%u>", (unsigned)c);
 		}
-		// Optionaly record Replies for CRC
-		if (reply_idx >= 0) {
-			if (reply_idx < REPLY_LEN) reply_buf[reply_idx++] = c;
-			// Check if Reply has CRC:   a+xx...xxCCC<CR><LF> (Data) or aCCC<CR><LF> (No Data)
-		
-			if (c == 10 && reply_idx >= 6 && reply_buf[reply_idx - 2] == 13) {
-				reply_idx -= 2;
-				reply_buf[reply_idx--] = 0; // Delete <CR><LF> and check for possible CRC
-				if (reply_buf[reply_idx] >= 64 && reply_buf[reply_idx] <= 127 &&
-					reply_buf[reply_idx - 1] >= 64 && reply_buf[reply_idx - 1] <= 127 &&
-					reply_buf[reply_idx - 2] >= 64 && reply_buf[reply_idx - 2] <= 127 &&
-					(reply_buf[1] == '+' || reply_buf[1] == '-' || reply_idx == 3) ) {
-
-					scrc = calc_sdi12_crc16(reply_buf, reply_idx - 2);
-					rcrc = ((reply_buf[reply_idx-2] - 64) << 12) + ((reply_buf[reply_idx-1] - 64) << 6) + ((reply_buf[reply_idx] - 64));
-
-					if (scrc == rcrc) printf(" => [CRC OK] ");
-					else printf(" => [CRC ERROR]\a ");
-
-				}
+		if (!c) lf_on_break = true;
+		else rx_count++;
+		if (rx_complete) continue;
+		if (rx_len < 0) {
+			if (c == '!') rx_len = 0;
+		} else if (rx_len == sizeof(rx_line)) {
+			rx_len = -1;  // Discard an oversized frame.
+		} else {
+			rx_line[rx_len++] = c;
+			if (c == '\n' && rx_len >= 2 && rx_line[rx_len - 2] == '\r') {
+				rx_len -= 2;
+				rx_line[rx_len] = 0;
+				rx_complete = true;
+				check_crc(rx_line, rx_len);
 			}
 		}
-		if (c == '!') reply_idx = 0;
-
 	}
-	if (cmd_prompt_cnt > 0) if (x_verb) printf(")");
-	reply_cnt += anz;
-	reply_char = 1;
+	SerialLeaveCritical(&mspi);
 }
-// Helper: Send 1 single char to COM
-static void sdi_putc(unsigned char c){
-	SerialWriteCommBlock(&mspi, &c, 1);
-}
-// Helper: Send Break-Signal on COM (for at least 12 msec, followed by a pause of at least 8.33 msec)
+
 #define BREAK_MS 20
 #define AFTER_BREAK_MS 10
-static void sdi_sendbreak(void) {
-	SerialSetCommBreak(&mspi);
-	Sleep(BREAK_MS);
-	SerialClearCommBreak(&mspi);
-	Sleep(AFTER_BREAK_MS);
-}
 
-// Send 0-terminated SDI-Cmd with leading BREAK on COM
-static void sdi_sendcmd(unsigned char* pc) {
-	reply_cnt = -1;	// Expact add. BREAK
-	lf_on_break = false;	
-	sdi_sendbreak();
-	while (*pc) sdi_putc(*pc++);
-	for (;;) {	// Wait as long as input is receiving
-		reply_char = 0;
+// Return the number of non-break bytes (including the local command echo).
+static int sdi_sendcmd(unsigned char *cmd, char *reply) {
+	int length = (int)strlen((char *)cmd);
+	if (reply) reply[0] = 0;
+	SerialEnterCritical(&mspi);
+	rx_count = 0;
+	rx_len = -1;
+	rx_complete = false;
+	lf_on_break = false;
+	SerialLeaveCritical(&mspi);
+
+	if (!SerialSetCommBreak(&mspi)) return -1;
+	Sleep(BREAK_MS);
+	if (!SerialClearCommBreak(&mspi)) return -1;
+	Sleep(AFTER_BREAK_MS);
+	if (SerialWriteCommBlock(&mspi, cmd, length) != length) return -1;
+
+	unsigned int previous = 0;
+	ULONGLONG start = GetTickCount64();
+	for (;;) {
 		Sleep(COMMAND_MS);
-		if (!reply_char) break;
+		SerialEnterCritical(&mspi);
+		unsigned int current = rx_count;
+		if (current == previous || GetTickCount64() - start >= 3000) {
+			if (reply && rx_complete) memcpy(reply, rx_line, rx_len + 1);
+			SerialLeaveCritical(&mspi);
+			return (int)current;
+		}
+		previous = current;
+		SerialLeaveCritical(&mspi);
 	}
-	// Return via reply_cnt
 }
 
 // Scan the Bus
@@ -203,7 +216,7 @@ static void sdi_scanbus(unsigned char astart, unsigned char aend) {
 		cmd_idx = 3;
 		printf("Scan %c => ",ai);
 		cmd_prompt_cnt = 0;	// Editing finished
-		sdi_sendcmd(cmd_buf);
+		int reply_cnt = sdi_sendcmd(cmd_buf, NULL);
 		if (reply_cnt == cmd_idx) printf(" => <NO_REPLY>"); // Count each readback char
 		else if (reply_cnt < cmd_idx) printf(" => <SDI_ERROR>\a"); // Nothing read???
 		printf("\n");
@@ -212,118 +225,88 @@ static void sdi_scanbus(unsigned char astart, unsigned char aend) {
 	printf("\n");
 }
 
-#define MAXLOG 1000
-static 	char logline[MAXLOG+10];
-static void run_logger(int per) {
-	time_t t,t0= time(NULL)-(time_t) per;
-	int deltat;
-	int cnt = 0;
-	FILE* logfile;
-	printf("\n--- Logger Running. Exit: <ESC> ---\n");
-
-	printf("Optionally enter a comment/header or leave empty:");
-	loc_gets(tmp);
-
-
-	logfile = fopen(LOGFILENAME, "a");
-	if (!logfile) {
-		printf("ERROR: Open '%s'\n", LOGFILENAME);
-		return;
+// Validate the entire sequence before transmitting or creating a log file.
+static bool valid_sequence(const char *seq) {
+	bool has_command = false;
+	while (*seq) {
+		seq += strspn(seq, " ");
+		size_t n = strcspn(seq, " ");
+		if (!n) break;
+		if (n > MAX_CMDLEN) return false;
+		if (*seq == '*') {
+			char delay[MAX_CMDLEN + 1];
+			int seconds;
+			memcpy(delay, seq + 1, n - 1);
+			delay[n - 1] = 0;
+			if (!parse_number(delay, 0, 60, &seconds)) return false;
+		} else {
+			if (seq[n - 1] != '!' || memchr(seq, '!', n - 1)) return false;
+			has_command = true;
+		}
+		seq += n;
 	}
-
-	struct tm* tls = localtime(&t0);
-	strftime(logline, sizeof(logline) - 1, "%d %m %Y %H:%M", tls);
-
-	fprintf(logfile,"# Date:%s, Cmd:'%s' Period(sec):%d\n", logline, lcmd, per);
-	if (strlen(tmp)) {
-		fprintf(logfile, "# Comment: %s\n", tmp);
-	}
-	fclose(logfile);
-
-	ULONGLONG ct0,ct1;
-	for (;;) {
-		t = time(NULL);
-		deltat = (int)(t - t0);
-		if (loc_kbhit()) {
-			if (loc_getch() == 27) {
-				break;
-			}
-			else {
-				printf("\n--- Logger Running. Exit: <ESC> ---\n");
-			}
-		}
-		if (deltat < per) {
-			printf("."); // Wait
-			Sleep(1000);
-			continue;
-		}
-		printf("Measure[%d]: ",cnt);
-		sprintf(logline, "%d",cnt);
-		char *pcs = lcmd;
-		ct0 = GetTickCount64();
-		for (;;) {
-			char *pcd = (char*)cmd_buf;
-			if (*pcs > ' ') {
-				while (*pcs > ' ') {
-					*pcd++ = *pcs++;
-				}
-				*pcd = 0;
-				if (cmd_buf) {
-					printf(" ");
-					if (cmd_buf[0] == '*' && cmd_buf[1] != 0) {
-						int wt = atoi(cmd_buf + 1);
-						if (wt > 60) {
-							printf("\n--- ERROR: Max. 60 sec ---\n");
-							break;
-						}
-						while (wt > 0) {
-							printf("*");
-							Sleep(1000);
-							wt -= 1;
-						}
-						continue;
-					}
-
-					strcat(logline, " ");
-					printf("Cmd:'%s'=>'", (char*)cmd_buf);
-					cmd_prompt_cnt = 0;
-					sdi_sendcmd(cmd_buf);
-					printf("%s'", reply_buf);
-
-					if (reply_cnt) strcat(logline, reply_buf);
-				}
-			}else if (*pcs == ' ') {
-				pcs++;
-			}else break;	// Cmd komplett
-		}
-		ct1 = GetTickCount64();
-		int cts_ms = (int)(ct1 - ct0);
-		//printf("\n   ===> Logline: '%s' (%d msec)\n", logline, cts_ms);
-		printf("\n   ===> Logline: '%s'\n", logline);
-		logfile = fopen(LOGFILENAME, "a");
-		if (!logfile) {
-			printf("ERROR: Open '%s'\n",LOGFILENAME);
-			break;
-		}
-		// Save line
-		fprintf(logfile, "%s\n", logline);
-		fclose(logfile);
-
-		t0 = t;
-		cnt++;
-	}
-	printf("<Exit>\n");
+	return has_command;
 }
 
+static void run_logger(int period) {
+	printf("Optional log header (press Enter to skip): ");
+	if (!read_line(tmp)) return;
+	FILE *file = fopen(LOGFILENAME, "a");
+	if (!file) { perror(LOGFILENAME); return; }
+	time_t now = time(NULL);
+	char stamp[32];
+	strftime(stamp, sizeof(stamp), "%d %m %Y %H:%M", localtime(&now));
+	fprintf(file, "# Date:%s, Cmd:'%s' Period(sec):%d\n", stamp, lcmd, period);
+	if (*tmp) fprintf(file, "# Comment: %s\n", tmp);
+	if (fclose(file) != 0) { perror(LOGFILENAME); return; }
 
-
+	puts("Logger running. Press Esc to stop.");
+	ULONGLONG due = GetTickCount64();
+	for (unsigned int row = 0;; row++) {
+		while (GetTickCount64() < due) {
+			if (loc_kbhit() && loc_getch() == 27) return;
+			Sleep(50);
+		}
+		if (loc_kbhit() && loc_getch() == 27) return;
+		due = GetTickCount64() + (ULONGLONG)period * 1000;
+		// At most one token per two input bytes, each contributing one reply and a space.
+		char logline[(sizeof(lcmd) / 2 + 1) * (REPLY_LEN + 1) + 16];
+		int used = sprintf(logline, "%u", row);
+		for (const char *pc = lcmd; *pc;) {
+			pc += strspn(pc, " ");
+			size_t n = strcspn(pc, " ");
+			if (!n) break;
+			memcpy(cmd_buf, pc, n);
+			cmd_buf[n] = 0;
+			pc += n;
+			if (cmd_buf[0] == '*') {
+				ULONGLONG until = GetTickCount64() + 1000ULL * atoi((char *)cmd_buf + 1);
+				while (GetTickCount64() < until) {
+					if (loc_kbhit() && loc_getch() == 27) return;
+					Sleep(50);
+				}
+			} else {
+				char reply[REPLY_LEN + 1];
+				int received = sdi_sendcmd(cmd_buf, reply);
+				printf("%s => %s\n", cmd_buf, *reply ? reply :
+					(received < (int)n ? "<SDI_ERROR>" : "<NO_REPLY>"));
+				used += sprintf(logline + used, " %s", reply);
+			}
+		}
+		puts(logline);
+		file = fopen(LOGFILENAME, "a");
+		if (!file) { perror(LOGFILENAME); return; }
+		int written = fprintf(file, "%s\n", logline);
+		if (fclose(file) != 0 || written < 0) { perror(LOGFILENAME); return; }
+	}
+}
 
 /*--- sdi_term()) ------*/
 static void sdi_term(void){
 	int c,cc;
 	int per;
 
-	printf("\n--- MENUE --\n");
+	printf("\n--- Menu ---\n");
 	printf("Enter SDI12 Commands, send it with '!' (leading <BREAK> added).\n");
 	printf("Non-SDI12 characters in Commands (<NL>,<CR>, ...) are ignored.\n");
 	printf("<TAB><s>: Scan SDI12 Bus (Addresses '0' to '9')\n");
@@ -342,8 +325,9 @@ static void sdi_term(void){
 				if (cmd_prompt_cnt > 0) {
 					printf(" => <INPUT CANCELED>\a");	// Ignore this command
 					cmd_idx = -1;
+					cmd_prompt_cnt = 0;
 				}
-				printf("\n--- <TAB>-Menue ---\n");
+				printf("\n--- Tab menu ---\n");
 				printf("<s>: Scan SDI12 Bus (Addresses '0' to '9')\n");
 				printf("<l>: Start Logger (File: '%s')\n", LOGFILENAME);
 				printf("Other: Exit\n\n");
@@ -363,31 +347,35 @@ static void sdi_term(void){
 						if(tf){
 							fclose(tf);
 							printf("Delete existing logfile '%s'? y/(n):", LOGFILENAME);
-							loc_gets(tmp);
-							if (tolower(tmp[0] == 'y')) {
-								remove(LOGFILENAME);
+							if (!read_line(tmp)) break;
+							if (tolower((unsigned char)tmp[0]) == 'y') {
+								if (remove(LOGFILENAME) != 0) { perror(LOGFILENAME); break; }
 							}
 						}
 						if (strlen(lcmd)) {
 							printf("Enter new Logger-Cmd-List? (Existing: '%s')? y/(n):", lcmd);
-							loc_gets(tmp);
-							if (tolower(tmp[0] == 'y')) {
+							if (!read_line(tmp)) break;
+							if (tolower((unsigned char)tmp[0]) == 'y') {
 								*lcmd = 0;
 							}
 						}
 						if (!strlen(lcmd)) {
-							printf("Logger-Cmd-List (String, Default: '?M! *1 ?D0!', (SDI-Commands or '*N': Pause N sec, seperated by ' '))\n");
-							printf("Cmd: ");
-							loc_gets(lcmd);
-							if (strlen(lcmd) <= 0) strcpy(lcmd, "?M! *1 ?D0!");
+							puts("Enter commands separated by spaces. Use *N to wait N seconds.");
+							printf("Command list [0M! *1 0D0!]: ");
+							if (!read_line(lcmd)) break;
+							if (strlen(lcmd) <= 0) strcpy(lcmd, "0M! *1 0D0!");
+						}
+						if (!valid_sequence(lcmd)) {
+							puts("Use space-separated commands ending in ! (up to 80 characters) or *0 to *60.");
+							*lcmd = 0;
+							break;
 						}
 						printf("Period (in sec, >= 5): ");
-						loc_gets(tmp);
-						per = atoi(tmp);
-						if (per < 5) break;
-						x_verb = false;
+						if (!read_line(tmp)) break;
+						if (!parse_number(tmp, 5, INT_MAX, &per)) { puts("Invalid period."); break; }
+						InterlockedExchange(&verbose, FALSE);
 						run_logger(per);
-						x_verb = true;
+						InterlockedExchange(&verbose, TRUE);
 
 						break;
 					}
@@ -414,12 +402,12 @@ static void sdi_term(void){
 				}
 
 				printf("%c",c);
-				cmd_buf[cmd_idx++] = c;
+				cmd_buf[cmd_idx++] = (unsigned char)c;
 				cmd_buf[cmd_idx] = 0;
 				if (c == '!') {	// Send CMD after '!'
 					printf(" => ");
 					cmd_prompt_cnt = 0;	// Editing finished
-					sdi_sendcmd(cmd_buf);
+					int reply_cnt = sdi_sendcmd(cmd_buf, NULL);
 					if (reply_cnt == cmd_idx) printf(" => <NO_REPLY>\a"); // Count each readback char
 					else if (reply_cnt < cmd_idx) printf(" => <SDI_ERROR>\a"); // Nothing read???
 					cmd_idx = -1;
@@ -449,66 +437,48 @@ static void sdi_term(void){
 	while(loc_kbhit()) (void)loc_getch();
 }
 
-/*---------------MAIN------------------------------*/
-int main(int argc, char* argv[]){
-	int i,err=0;
-	int res;
-
-	printf("-----------------------------------------------------------------------\n");
-	printf("* SDI12Term (C)JoEmbedded.de - V" VERSION "\n");
-	printf("-----------------------------------------------------------------------\n");
-
-	for(i=1;i<argc;i++){
-		if (argv[i][0] == '-') switch (argv[i][1]) {
-		case 'c':
-			comnr = atoi(&argv[i][2]);
-			if (comnr < 1 || comnr>255) err++; // Only use COM1..255
-			break;
-		default:
-			err++;
-		}
-		else err++;
-	}
-	//---------------------------------
-	printf("Open COM%d:\n",comnr);
-
-	//---------------------- INIT------------
-	mspi.com_nr=comnr;
-    mspi.baudrate=1200;
-
-	res=SerialOpen(&mspi);
-
-	if(res) {
-		printf("<ERROR: Open 'COM%d:'>\n--- Scan COMs: ---",comnr);
-		for(i=1;i<256;i++){
-			if(!SerialTest(i)) {
-				if(i==comnr) printf("COM%d: *** selected ***\n",i);
-				printf("COM%d: available\n",i);
-			}else if(i==comnr) printf("COM%d: *** selected, but not available ***\n",i);
-
-		}
-		// Check Coms
-		err++;
-	}
-	if(err) {
-		printf("\n<ERRORS!>\nArguments:\n");
-		printf("-cNR (Baudrate fixed: 1200Bd-7E1, Default: '-c1')\n");
-		printf("<NL>");
-		(void)getchar();
-	}else{
-		// Set to SPI12 framing 7E1
-		res = SerialSetParityDataStop(&mspi, EVENPARITY, 7, ONESTOPBIT);
-		if (!res) {
-			printf("<ERROR: Baudrate 1200Bd-7E1 not possible on COM%d:>", comnr);
-		} else {
-			sdi_term();
-		}
-
-		//---------------------- Exit------------
-		SerialClose(&mspi);
-	}
-
-	printf("\n\n*** Bye! ***\n");
-	return 0;
+static void usage(void) {
+	puts("Usage: SDI12Term.exe [-cN]\n"
+		 "N is the Windows COM port number (1-255, default 1). Serial format: 1200 baud, 7E1.\n"
+		 "Example: SDI12Term.exe -c3");
 }
-//---------------------------------------------------------------------------
+
+int main(int argc, char *argv[]) {
+	printf("SDI12Term V" VERSION " (C) JoEmbedded.de\n");
+	if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "/?"))) {
+		usage();
+		return EXIT_SUCCESS;
+	}
+	if (argc > 1 && (argc != 2 || strncmp(argv[1], "-c", 2) ||
+		!parse_number(argv[1] + 2, 1, 255, &comnr))) {
+		usage();
+		return EXIT_FAILURE;
+	}
+
+	for (;;) {
+		printf("Opening COM%d...\n", comnr);
+		mspi.com_nr = comnr;
+		mspi.baudrate = 1200;
+		if (SerialOpen(&mspi) == 0) break;
+		printf("Could not open or configure COM%d. Detected ports:", comnr);
+		for (int i = 1; i <= 255; i++) {
+			char name[16], target[512];
+			sprintf(name, "COM%d", i);
+			if (QueryDosDeviceA(name, target, sizeof(target))) printf(" %s", name);
+		}
+		puts("");
+		if (argc != 1 || !_isatty(_fileno(stdin))) return EXIT_FAILURE;
+		printf("Enter a COM port number, or press Enter to quit: ");
+		if (!read_line(tmp) || !parse_number(tmp, 1, 255, &comnr)) return EXIT_FAILURE;
+	}
+
+	int status = EXIT_SUCCESS;
+	if (!SerialSetParityDataStop(&mspi, EVENPARITY, 7, ONESTOPBIT)) {
+		fprintf(stderr, "COM%d does not support 1200 baud, 7E1.\n", comnr);
+		status = EXIT_FAILURE;
+	} else {
+		sdi_term();
+	}
+	SerialClose(&mspi);
+	return status;
+}

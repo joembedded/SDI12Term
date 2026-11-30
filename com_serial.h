@@ -1,16 +1,18 @@
 /***********************************************************************************
 * File    : com_serial.h
 *
-* Legacy COM driver for Windows (Win95-Win10)
+* Windows COM port driver for SDI12Term
 *
-* (C)JoEmbedded.de - Version 25.06.2021
+* (C)JoEmbedded.de
 *
-* Should work with all standard C compilers. Tested with
+* Historical build environments:
 * - Microsoft Visual Studio Community 2019 Version 16.4.2
 * - Embarcadero(R) C++Builder 10.3 (Community Edition)
 *
 ***********************************************************************************/
 
+
+#pragma once
 
 #ifdef __cplusplus
 extern "C"{
@@ -25,62 +27,39 @@ extern "C"{
 #define S_SETDTR        1
 #define S_CLRDTR        0
 
-// This structure describes a serial Port
+// Zero-initialize before the first call to SerialOpen.
 typedef struct serial_port_info {
-	int com_nr;                      // 1-xx
+	int com_nr;
 	int baudrate;
-	int flags;                      // Spezial flags: Bit0: HardwareHS
-
-	// General mainanace Data			   P: Private, *: Default, generally: write access only by functions allowed!
-	HANDLE hPortId;						// P: Handle of the Port
-	HANDLE hThread;         			// P: Event watch thread handle
-	DWORD  dwThreadId;      			// P: Event watch thread ID
-	DWORD  dwLastError;     			// Last error code from GetLastError()
-	DWORD  dwCommErrors;    			// Last comm error flags from ClearCommError()
-
-	// Specific Data for Events
-	DWORD      dwEventMask;     		// P: Read Event mask for WaitCommEvent()
-										// (+): Maybe malfunction on early W95 (?)
-	// The Async burdon...
-	OVERLAPPED olWait;
-	OVERLAPPED olRead, olWrite;			// P: Overlapped I/O structures for read and write
-
+	int flags;                 // Bit 0 enables RTS/CTS flow control.
+	HANDLE hPortId;
+	HANDLE hThread;
+	DWORD dwThreadId;
+	DWORD dwLastError;
+	DWORD dwCommErrors;
+	DWORD dwEventMask;
+	BOOL closing;              // Protected by ComCritical.
+	OVERLAPPED olWait, olRead, olWrite;
 	CRITICAL_SECTION ComCritical;
-
 } SERIAL_PORT_INFO;
-
-
-// nRTSControl. Note: Due to a BUG in W9x, the Auto-Toggle for RTS doesn't work.t
-// dwSetEventMask:			*EV_RXCHAR | EV_BREAK | EV_CTS | EV_DSR | EV_ERR | EV_RING(+) | EV_RLSD | EV_TXEMPTY
-//	nBaudRate				baudrate of the Port CB_110, ..., *CB_9600 , CB_115200, ...
-//	nParity					*NOPARITY, EVENPARITY, ODDPARITY
-//	nDataBits				4.. *8
-//	nStopBits				*ONSTOPBIT, ONE5STOPBITS, TWOSTOPVBITS
-//	nInputBufferSize		*4096, Size for Input Buffer
-//	nOutputBufferSize		*4096, same for Output
-//	nInputInterval			*MAXDWORT
-//	nInputMultiplier		*0
-//	nInputConstant			*0
-//	nOutputMultiplier		*0
-//	nOutputConstant			*1000
 
 extern int SerialTest(int com_nr);
 extern  int SerialOpen(SERIAL_PORT_INFO* spi);
 extern  void SerialClose(SERIAL_PORT_INFO* spi);
-extern  int SerialEscapeCommFunction(SERIAL_PORT_INFO* spi ,int dwFunc); // SETDTR CLRDTR SETRTS CLR RTS (Defines fuer RS232 in WiniocCTRL)
+extern  int SerialEscapeCommFunction(SERIAL_PORT_INFO* spi ,int dwFunc);
 
 extern void SerialEnterCritical(SERIAL_PORT_INFO* spi);
 extern void SerialLeaveCritical(SERIAL_PORT_INFO* spi);
 
 #ifdef COM_CB_XL
- extern  void ext_xl_SerialReaderCallback(unsigned char *pc, unsigned int anz);    // ODER Aufruf fuer Alle auf einmal!
+ extern  void ext_xl_SerialReaderCallback(unsigned char *pc, unsigned int anz);
 #else
- extern  void ext_SerialReaderCallback(unsigned char c);    // Aufruf fuer jedes Zeichen
+ extern  void ext_SerialReaderCallback(unsigned char c);
 #endif
 extern  int SerialWriteCommBlock(SERIAL_PORT_INFO* spi,unsigned char* lpBytes, int nBytesToWrite);
 
 
-// --- Hilfsfunktionen Seriell ---
+// Serial port configuration and I/O
 extern  int SerialSetCommBreak(SERIAL_PORT_INFO* spi);
 extern  int SerialClearCommBreak(SERIAL_PORT_INFO* spi);
 extern  int SerialSetBaudRate(SERIAL_PORT_INFO* spi,int nBaudRate);

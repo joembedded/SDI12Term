@@ -1,89 +1,75 @@
 # SDI12Term
-_A simple SDI12 Terminal Console for Windows._
- 
-SDI12 is a very simple serial protocol (public domain), used widely for (slow) meteorological and hydrological sensors since 1988.
-Data are transmitted in a human readable format (but may also secured with a CRC16) and a lot of sensors exist on the market. With SDI12 it is very easy to build (small) complex systems, like wheather stations or water quality monitoring stations.
 
-This simple and free tool can be used for easy setup of an SDI12 bus.
+A Windows terminal for setting up SDI-12 sensors on a COM port. Send commands, scan addresses, check CRC-protected data replies and log measurements.
 
-## Example for commands: (using a pressure/temperature sensor): 
-Each sensor has an own address (normally '0' - '9', where '?' is broadcast):
+## Run on Windows
 
-```
-'?I!'    Identifies a sensor (using broadcast address). 
-         Reply might be '513STS AG  4900001.51157252<CR><LF>' 
-         (Sensor's address is '5', rest are sensor infos, e.g. how to 
-         interprete the values, protocol version, ...) 
-         (Problem: if there are more than 1 sensor (or sensors share unintentially
-         the same address, reply will be corrupted, then each address must be scanned
-         by its own address or the SDI12 bus must be reconfigured)
-         
-'5I!'    Identifies sensor with address '5'. Reply might be (the same 
-         as before) '513STS AG  4900001.51157252<CR><LF>'
-         
-'5M!'    Starts a measure on sensor '5'. Reply might 
-         be: '50012<CR><LF>' (Sensor '5' has 2 values in 001 seconds)
-         
-'5D0!'   Asks for the measure. Result is '5+0.00180+26.15<CR><LF>' 
-         ('5' is address, values are 0.0018 bar and 26.15 °C)
+1. [Download SDI12Term.exe](./SDI12Term.exe?raw=1) and save it in a writable folder. The standalone executable is in the repository root.
+2. Connect a powered sensor through an SDI-12 interface that echoes transmitted characters. The [PC adapter](#pc-adapter) below works with an RS-232 port or a USB-to-RS-232 adapter. Find the COM number in Windows Device Manager under **Ports (COM & LPT)**.
+3. Double-click the executable for COM1. If opening COM1 fails, the terminal lists detected ports and prompts for a number. To open COM3 directly, run the following in PowerShell from the download folder.
+
+```powershell
+.\SDI12Term.exe -c3
 ```
 
-This software can communicate with SDI12 sensors, only a RS232-UART (as still present on most PCs) is required,
-a connector (called SUB-D9), a cheap diode (like 1N4148) and a resistor (in the range 5-10 kOhm). And of course power for the sensors.
-The software was compiled and tested with the free Microsoft Visual Code Studio (VS) and the free Embarcadero C++ Studio Communinty Edition.
+Ports COM1 through COM255 are supported. Use `--help` for command-line help. The terminal uses 1,200 baud, seven data bits, even parity and one stop bit (7E1).
 
-A very simple logging feature was included in V1.07, which simply adds all reply lines to file, e.g:
-```
-# Date:13 11 2024 16:40, Cmd:'?M1! *1 ?D0!' Period(sec):60
-# Comment: Test-Sensor Type0460 Temperature and SupplyVoltage
+## Talk to a sensor
+
+With a **single sensor** connected, type `?!` to discover its address. Typing `!` sends the command immediately with a leading break. On a multidrop bus, address each sensor individually so only one responds. The following examples use a pressure and temperature sensor at address 5.
+
+| Command | Example reply | Meaning |
+| --- | --- | --- |
+| `?!` | `5` | The single connected sensor has address 5. |
+| `5I!` | `513STS AG  4900001.51157252` | Address 5, SDI-12 version 1.3, followed by vendor, model, version and sensor-specific information. |
+| `5M!` | `50012` | Two values will be ready within one second. |
+| `5D0!` | `5+0.00180+26.15` | Read the data after the reported wait or the sensor's service request. For this sensor, the values are 0.00180 bar and 26.15 °C. |
+
+Replies end in `<CR><LF>`. For sensors supporting CRC, start a measurement with `5MC!` and read the result with `5D0!`. The terminal checks a recognized three-character CRC on the data reply. Use **Tab**, then **S** to scan addresses 0–9. Letter addresses can be queried manually. Press **Esc** to exit. [SDI-12 protocol specification](https://www.sdi-12.org/specification.php)
+
+## Log measurements
+
+Press **Tab**, then **L**. Enter a space-separated command list, a period of at least five seconds and an optional header. The default sequence is `0M! *1 0D0!`. Substitute the sensor's address and adjust the pause to match its measurement time. For example, `5M! *1 5D0!` starts a measurement at address 5, waits one second and reads its data. A pause can be 0–60 seconds. Press **Esc** to stop logging and return to the terminal.
+
+The logger appends to `logfile.dat` in the working directory. If the file already exists, press Enter at the deletion prompt to keep it. Each row starts with a sample number followed by the replies in command order.
+
+```text
+# Date:13 11 2024 16:40, Cmd:'0M1! *1 0D0!' Period(sec):60
+# Comment: Temperature and supply voltage
 0 00012 0+16.906+6.37
 1 00012 0+16.914+6.33
-2 00012 0+16.922+6.34
-3 00012 0+16.937+6.34
-4 00012 0+16.906+6.34
-5 00012 0+16.859+6.32
-6 00012 0+16.812+6.36
-7 00012 0+16.766+6.34
-8 00012 0+16.750+6.36
 ```
 
-*CRC Check: If SDI12Term detects a CRC in a command it will check it. Commands with CRC are more reliable, but simply less good readable to humans...*
+## PC adapter
 
-*todo: Add "Retries" for sensors with slow wakup ( item with low priority, until now no sensor with slow wakeup found)*
+The original adapter uses a female DE-9 connector, a series resistor and diode on TX, a pull-down and a 5.1 V clamp on the data line. Connect RX to the shared data line for local echo and connect the sensor and adapter grounds. Supply sensor power separately according to its data sheet. The circuit expects **RS-232 signal levels**.
 
-## Installation ##
-- Simply copy the "...xxx../SDI12Term.exe" (compiled with VS, ...xxx...: depending on the version) to your PC (and optionally add it in PATH).
-- SDI12Term.exe will try to use COM1: by default or scan for available COM ports and display a list.
-- Alternatively you can compile SDI12Term.exe by your own.
- 
-## A very simple adapter: ##
-!['Adapter'](./Img/connector.jpg "Adapter")
+![PC adapter schematic showing DE-9 pins 2, 3 and 5 and the separate sensor supply](Img/connector.jpg)
 
-## Companion Project(s): ##
-!['Open-SDI12-Blue'](./Img/module_k_0v1.jpg)
+## Microcontroller interface
 
-Link: [Open-SDI12-Blue - A very simple SDI12-Sensor-Platform with Bluetooth](https://github.com/joembedded/Open-SDI12-Blue)
+For a **2.5 V microcontroller UART**, the SDI12-LP-LowCost example uses the same PCB for a recorder and a sensor. The hardware note includes the schematic, transmit and receive paths, protection, component list, and pull-down selection for mixed sensors and faster private buses. [Read the illustrated hardware note](docs/low-cost-interface.md).
 
-# Sponsors #
-This project was sponsered and supported by:
+## Build from source
 
-!['TERRA_TRANSFER'](./Sponsors/TerraTransfer.jpg "TERRA_TRANSFER")
+Open `SDI12Term.sln` in Visual Studio 2022 with **Desktop development with C++**, the v143 toolset and a Windows SDK installed. Select **Release | x86** and build the solution. Alternatively, run this command in a Developer PowerShell for Visual Studio.
 
-Link: [TerraTransfer GmbH, Bochum, Germany](https://www.terratransfer.org)
+```powershell
+msbuild SDI12Term.sln /p:Configuration=Release /p:Platform=x86
+```
 
-## A small and incomplete list of SDI12 sensor suppliers (tested with this software): ##
-- TerraTransfer GmbH (hydrological sensors, environment sensors, cloud based data loggers): https://www.terratransfer.org/
-- GeoPrecision GmbH (patended soil moisture sensor (matric potential)): https://www.plantsensor.de/
-- STS AG (pressure sensors): https://www.stssensors.com/products/gp-sts-level/pp-sts-level-ptm/ptm_n_sdi12-programmable-pressure-transmitter-sdi-12
-- DeltaT (volumetric soil moisture): https://delta-t.co.uk/an-introduction-to-sdi-12/
-- Open-SDI12-Blue (see above): https://github.com/joembedded/Open-SDI12-Blue
-- ...
+Run `.\Release\SDI12Term.exe` after building. The x86 release links the C runtime statically so the single executable can be copied to another Windows PC. When updating the distributed executable, also copy the x86 release build to the repository root.
 
-## Links ##
-- The SDI-12 Support Group: https://www.sdi-12.org
-- Wikipedia: https://en.wikipedia.org/wiki/SDI-12
+## Related hardware and acknowledgments
 
+[Open-SDI12-Blue](https://github.com/joembedded/Open-SDI12-Blue) is a companion project for building a low-power Bluetooth SDI-12 sensor.
 
+![Open-SDI12-Blue sensor module](Img/module_k_0v1.jpg)
 
+The original project reports tests with TerraTransfer environmental sensors, GeoPrecision matric potential sensors, STS pressure sensors and Delta-T soil moisture sensors. [TerraTransfer](https://terratransfer.org/) · [GeoPrecision](https://www.plantsensor.de/) · [STS](https://stssensors.com/) · [Delta-T](https://delta-t.co.uk/an-introduction-to-sdi-12/)
 
-***
+TerraTransfer GmbH in Bochum, Germany, sponsored and supported the project.
+
+![TerraTransfer](Sponsors/TerraTransfer.jpg)
+
+Released under the [MIT License](LICENSE).
