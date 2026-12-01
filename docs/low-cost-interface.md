@@ -78,3 +78,67 @@ With the example transmitters throughout, the design target is 9,600 baud at 50 
 | R4, R5 | 180 kΩ, 68 kΩ | 0603. High-impedance input divider. |
 | R6 | 33 kΩ | 0603. RX pull-up to 2.5 V. |
 | R_PD | Recorder per table above. Sensor DNI. | 0603. Fit once per bus. |
+
+## USB laboratory adapter / 9,600 baud private bus
+
+For short connections on a laboratory bench or inside a device, the discrete low-power interface above can be replaced by two inexpensive single-gate logic ICs. This is intended for a USB-powered master and several small Arduino-compatible MCU boards with 3.3 V or 5 V UARTs. It is **not a standards-compliant SDI-12 interface**, nor a field-cable or surge-rated interface. Use 9,600 baud with matching UART framing and protocol at all nodes; the standard SDI-12 mode remains 1,200 baud. The existing terminal must support the selected rate.
+
+### Wiring (TI SOT-23-5 / DBV)
+
+```text
+                  +5 V USB
+                     |
+                     +---- U1 pin 5 (VCC)
+                     +---- U1 pin 2 (A, permanently HIGH)
+                     +---- C1 100 nF ---- GND
+
+UART TX ------------------ U1 pin 1 (/OE)
+                           U1 pin 4 (Y) ---- 470 R ----+---- DATA
+GND ---------------------- U1 pin 3                   |
+                                                      +---- R_PD ---- GND
+                                                      |     master only
+                                                      +---- optional TVS ---- GND
+                                                      |
+UART RX <----------------- U2 pin 4 (Y)               |
+                           U2 pin 2 (A) ---------------+
+GND ---------------------- U2 pin 3
+                           U2 pin 1 (NC)
+UART VIO ----------------- U2 pin 5 (VCC)
+     |                     (3.3 V or 5 V)
+     +---- C2 100 nF ---- GND
+
+U1 = SN74AHCT1G125; U2 = SN74LVC1G14
+```
+
+All grounds must be connected. U1 requires 4.5–5.5 V at its supply pins. Its TTL-compatible enable input accepts either a 3.3 V or 5 V UART TX signal. U2 accepts inputs up to 5.5 V and provides an inverted RX output at the local UART voltage; power it from the actual UART I/O rail, not necessarily the board supply. Verify package pinouts before layout. **Never connect TX to U1 A:** A must be tied to +5 V.
+
+| UART TX | U1 output | DATA | UART RX (no other transmitter) |
+| --- | --- | --- | --- |
+| Low | High | High | Low |
+| High (idle) | High impedance | Low via R_PD | High |
+
+No direction-control GPIO is required. Each node receives its own transmission (echo). Firmware must prevent overlapping transmissions. Fit exactly one pull-down at the master; all sensors omit it. Keep TX high during reception and reset; if TX can float, add a 47 kΩ pull-up to its local UART I/O rail, which must be present whenever the driver is powered. The AHCT output is not assumed to be safe with its supply off: use common power sequencing or a specifically qualified power-off-protected driver. Do not hot-plug independently powered nodes without checking backfeed and transient limits. The optional low-capacitance 5 V-class TVS is ESD protection, not a DC voltage regulator. A 470 Ω output resistor limits fault current but does not guarantee indefinite short-circuit protection.
+
+### Cable length at 9,600 baud
+
+The limiting edge is normally the passive discharge after the driver releases the bus. At 9,600 baud one bit lasts 104.17 µs. Approximate the bus as a lumped capacitance C = cable length × 100 pF/m + 200 pF for all nodes, connectors and protection combined. The 200 pF allowance is an example, not a guaranteed maximum. Use the actual cable capacitance and sum all branches. For a conservative engineering target, allow 20% of a bit (20.8 µs) to fall from 5 V to 0.8 V:
+
+t = R_PD × C × ln(5/0.8) ≈ 1.83 × R_PD × C.
+
+| Total cable length | Assumed C | 10 kΩ fall | 4.7 kΩ fall | 2.2 kΩ fall |
+| --- | ---: | ---: | ---: | ---: |
+| 1 m | 0.3 nF | 5.5 µs | 2.6 µs | 1.2 µs |
+| 5 m | 0.7 nF | 12.8 µs | 6.0 µs | 2.8 µs |
+| 10 m | 1.2 nF | 22.0 µs | 10.3 µs | 4.8 µs |
+| 20 m | 2.2 nF | 40.3 µs | 18.9 µs | 8.9 µs |
+| 50 m | 5.2 nF | 95.3 µs | 44.8 µs | 21.0 µs |
+
+Ideal nominal high levels with a 5 V source and 470 Ω series resistance are 4.78 V, 4.55 V and 4.12 V respectively; actual levels are lower due to supply tolerance, driver output resistance and leakage. Corresponding nominal high-bit currents are 0.48, 0.97 and 1.87 mA. The 0.8 V fall target is below the TI receiver's specified 0.84 V minimum falling threshold at VCC = 3.0 V in the DBV package. Check thresholds at actual supply and temperature.
+
+**Recommended laboratory configuration:** 4.7 kΩ at the master, approximately 0–10 m total wiring, short stubs, DATA paired with GND (preferably twisted). For very short bench wiring (up to about 5 m), 10 kΩ is also suitable by this model. Around 20 m with 4.7 kΩ or 50 m with 2.2 kΩ are conditional RC estimates, not recommended or validated cable ratings. Cable ringing, ground offsets, noise, leakage, wiring topology, fast active edges and supply drops can reduce usable length. The 50 m case slightly exceeds the chosen timing budget. For longer or exposed installations use a suitable protected differential interface such as RS-485. Verify the waveform and error rate with all intended nodes, worst-case cable and supply tolerances before deployment.
+
+No intentional bus capacitor is fitted by default. If ringing requires additional capacitance or edge damping, include that capacitance in the timing budget. USB 5 V can also power compatible boards within the available current budget; do not connect USB supplies in parallel or feed 5 V into a 3.3 V-only rail. This circuit has not been bench-tested; the timing table is an analytical estimate, not a measurement.
+
+Data sheets:
+- https://www.ti.com/product/SN74AHCT1G125
+- https://www.ti.com/product/SN74LVC1G14
