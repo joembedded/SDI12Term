@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="610" viewBox="0 0 1000 610">
+<title>USB laboratory adapter, 9600 baud, 5 V single-wire bus</title>
+<desc>U1 input A and supply tied to USB 5 V, active-low enable connected to TX. Output through 470 ohms to DATA. U2 Schmitt inverter receives DATA. One 4.7k pull-down at master only. Common ground.</desc>
+<rect width="1000" height="610" fill="white"/>
+<g font-family="Arial, sans-serif" fill="#172c40">
+<text x="35" y="39" font-size="25" font-weight="bold">USB single-wire laboratory adapter</text>
+<text x="35" y="65" font-size="16">9,600 baud private bus · 5 V USB supply · 3.3 V / 5 V UART</text>
+</g>
+<g stroke="#19374d" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<!-- UART -->
+<rect x="35" y="180" width="175" height="245" rx="5" fill="#eef4f7"/>
+<!-- U1 -->
+<rect x="365" y="145" width="205" height="146" rx="4" fill="#f3f6f8"/>
+<path d="M385 192 H420 M420 176 V208 L465 192 Z M465 192 H570"/>
+<!-- U1 input supply and enable -->
+<path d="M300 106 H475 V145 M300 106 V192 H365 M210 252 H365"/>
+<path d="M365 252 H442 V215"/>
+<circle cx="442" cy="211" r="4" fill="white"/>
+<path d="M475 291 V312 M462 312 H488 M466 318 H484 M471 324 H479"/>
+<!-- C1 -->
+<path d="M300 106 H240 V126 M225 126 H255 M225 135 H255 M240 135 V151 M227 151 H253 M231 157 H249 M236 163 H244"/>
+<!-- output -->
+<path d="M570 192 H630 M700 192 H950"/>
+<rect x="630" y="184" width="70" height="16" stroke="#a03832"/>
+<circle cx="950" cy="192" r="5" fill="white"/>
+<!-- pull-down -->
+<path d="M810 192 V249 M810 309 V340 M797 340 H823 M801 346 H819 M806 352 H814"/>
+<rect x="802" y="249" width="16" height="60" stroke="#a03832"/>
+<!-- U2 -->
+<rect x="365" y="373" width="205" height="116" rx="4" fill="#f3f6f8"/>
+<path d="M755 192 V425 H570 M570 425 H517 M517 407 V443 L473 425 Z"/>
+<circle cx="468" cy="425" r="5" fill="white"/>
+<path d="M463 425 H365 H210"/>
+<path d="M492 430 V418 H501 V430 H509"/>
+<path d="M475 489 V510 M462 510 H488 M466 516 H484 M471 522 H479"/>
+<!-- VIO decoupling -->
+<path d="M300 342 H475 V373 M300 342 H240 V362 M225 362 H255 M225 371 H255 M240 371 V387 M227 387 H253 M231 393 H249 M236 399 H244"/>
+<!-- UART ground -->
+<path d="M120 425 V451 M107 451 H133 M111 457 H129 M116 463 H124"/>
+<!-- optional TVS -->
+<path d="M920 192 V264 M920 286 V340 M907 340 H933 M911 346 H929 M916 352 H924"/>
+<path d="M908 286 L932 286 L920 264 Z M908 264 H932 M908 264 V269 M932 264 V259" stroke="#a03832"/>
+</g>
+<g fill="#19374d">
+<circle cx="300" cy="106" r="4"/><circle cx="755" cy="192" r="4"/><circle cx="810" cy="192" r="4"/><circle cx="920" cy="192" r="4"/><circle cx="300" cy="342" r="4"/>
+</g>
+<g font-family="Arial, sans-serif" fill="#172c40" font-size="15">
+<text x="300" y="96" font-weight="bold">+5 V USB</text>
+<text x="260" y="137">C1</text><text x="260" y="155">100 nF</text>
+<text x="485" y="139">5 VCC</text>
+<text x="376" y="166" font-weight="bold">U1 · SN74AHCT1G125</text>
+<text x="350" y="185" text-anchor="end">2 A</text>
+<text x="373" y="244">1 /OE</text><text x="558" y="185" text-anchor="end">4 Y</text>
+<text x="485" y="283">3 GND</text>
+<text x="665" y="160" text-anchor="middle" font-weight="bold">R1</text><text x="665" y="178" text-anchor="middle">470 Ω</text>
+<text x="955" y="173" text-anchor="end" font-weight="bold">DATA</text>
+<text x="790" y="268" text-anchor="end">R_PD</text><text x="790" y="287" text-anchor="end">4.7 kΩ</text><text x="810" y="369" text-anchor="middle">Master only</text>
+<text x="902" y="244" text-anchor="end">D1 (opt.)</text><text x="902" y="303" text-anchor="end">5 V TVS</text><text x="902" y="320" text-anchor="end">low-C</text>
+<text x="300" y="332" font-weight="bold">UART VIO (3.3 V / 5 V)</text>
+<text x="260" y="370">C2</text><text x="260" y="388">100 nF</text>
+<text x="485" y="367">5 VCC</text>
+<text x="376" y="396" font-weight="bold">U2 · SN74LVC1G14</text>
+<text x="378" y="418">4 Y</text><text x="558" y="418" text-anchor="end">2 A</text>
+<text x="378" y="473">1 NC</text><text x="485" y="481">3 GND</text>
+<text x="122" y="210" text-anchor="middle" font-weight="bold">USB-UART / MCU</text>
+<text x="122" y="231" text-anchor="middle">3.3 V or 5 V logic</text>
+<text x="198" y="244" text-anchor="end" font-weight="bold">TX</text>
+<text x="198" y="417" text-anchor="end" font-weight="bold">RX</text>
+<text x="120" y="415" text-anchor="middle">GND</text>
+<text x="35" y="552" font-weight="bold">TX low → DATA high; TX high → driver high-Z; RX inverted (local echo).</text>
+<text x="35" y="575">Common ground at all nodes. Fit R_PD once; omit at sensors. TI DBV pin numbers.</text>
+<text x="35" y="596" fill="#536575">Lab use only; 0–10 m suggested, not SDI-12 compliant. Design not bench-tested.</text>
+</g></svg>
