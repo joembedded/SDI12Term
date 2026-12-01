@@ -48,7 +48,7 @@ The original adapter uses a female DE-9 connector, a series resistor and diode o
 
 ### Alternative: USB laboratory adapter (3.3 V / 5 V TTL)
 
-For short laboratory connections between a USB-UART master and several Arduino-compatible MCU boards, this two-IC interface provides an inexpensive single-wire half-duplex bus with local echo. Use a 5 V USB supply and a TTL UART, **not an RS-232 port**. Fit the 4.7 kΩ pull-down only at the master.
+For short laboratory connections between a USB-UART master and several Arduino-compatible MCU boards, this two-IC interface provides an inexpensive single-wire half-duplex bus with local echo. Use a 5 V USB supply and a TTL UART, **not an RS-232 port**. Fit the 4.7 kΩ pull-down only at the master. A 10 kΩ series resistor protects the Schmitt-trigger input against transient currents. Select the TVS/clamp circuit to keep the actual positive input voltage at or below 5.5 V; a 5.5 V TVS stand-off rating alone is not sufficient.
 
 ![USB laboratory adapter schematic with AHCT driver and LVC Schmitt-trigger receiver](Img/usb-lab-adapter.svg)
 
