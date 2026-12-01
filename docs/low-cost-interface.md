@@ -85,30 +85,9 @@ For short connections on a laboratory bench or inside a device, the discrete low
 
 ### Wiring (TI SOT-23-5 / DBV)
 
-```text
-                  +5 V USB
-                     |
-                     +---- U1 pin 5 (VCC)
-                     +---- U1 pin 2 (A, permanently HIGH)
-                     +---- C1 100 nF ---- GND
+![USB laboratory adapter schematic](../Img/usb-lab-adapter.svg)
 
-UART TX ------------------ U1 pin 1 (/OE)
-                           U1 pin 4 (Y) ---- 470 R ----+---- DATA
-GND ---------------------- U1 pin 3                   |
-                                                      +---- R_PD ---- GND
-                                                      |     master only
-                                                      +---- optional TVS ---- GND
-                                                      |
-UART RX <----------------- U2 pin 4 (Y)               |
-                           U2 pin 2 (A) ---------------+
-GND ---------------------- U2 pin 3
-                           U2 pin 1 (NC)
-UART VIO ----------------- U2 pin 5 (VCC)
-     |                     (3.3 V or 5 V)
-     +---- C2 100 nF ---- GND
-
-U1 = SN74AHCT1G125; U2 = SN74LVC1G14
-```
+*Figure 3. USB laboratory adapter. U1 A is permanently connected to +5 V; TX drives only /OE. Fit R_PD at the master only.*
 
 All grounds must be connected. U1 requires 4.5–5.5 V at its supply pins. Its TTL-compatible enable input accepts either a 3.3 V or 5 V UART TX signal. U2 accepts inputs up to 5.5 V and provides an inverted RX output at the local UART voltage; power it from the actual UART I/O rail, not necessarily the board supply. Verify package pinouts before layout. **Never connect TX to U1 A:** A must be tied to +5 V.
 
