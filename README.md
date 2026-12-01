@@ -46,6 +46,14 @@ The original adapter uses a female DE-9 connector, a series resistor and diode o
 
 ![PC adapter schematic showing DE-9 pins 2, 3 and 5 and the separate sensor supply](Img/connector.jpg)
 
+### Alternative: USB laboratory adapter (3.3 V / 5 V TTL)
+
+For short laboratory connections between a USB-UART master and several Arduino-compatible MCU boards, this two-IC interface provides an inexpensive single-wire half-duplex bus with local echo. Use a 5 V USB supply and a TTL UART, **not an RS-232 port**. Fit the 4.7 kΩ pull-down only at the master.
+
+![USB laboratory adapter schematic with AHCT driver and LVC Schmitt-trigger receiver](Img/usb-lab-adapter.svg)
+
+Designed for private buses at 9,600 baud and approximately 0–10 m total wiring (analytical estimate, not bench-tested). This is not a standards-compliant SDI-12 interface. The current SDI12Term software uses 1,200 baud (7E1); 9,600 baud requires matching software/firmware. See the [hardware note and cable-length calculations](docs/low-cost-interface.md#usb-laboratory-adapter--9600-baud-private-bus).
+
 ## Microcontroller interface
 
 For a **2.5 V microcontroller UART**, the SDI12-LP-LowCost example uses the same PCB for a recorder and a sensor. The hardware note includes the schematic, transmit and receive paths, protection, component list, and pull-down selection for mixed sensors and faster private buses. [Read the illustrated hardware note](docs/low-cost-interface.md).
